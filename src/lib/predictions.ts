@@ -2787,6 +2787,16 @@ export async function getHistory(
   return rows.map(fromRow);
 }
 
+/** One published signal by id, with live progress while it is still open (trade plan page). */
+export async function getPredictionById(id: number, now = new Date()) {
+  const row = await prisma.prediction.findUnique({ where: { id }, include: { outcome: true } });
+  if (!row) return null;
+  const p = fromRow(row);
+  const pending = (row.outcome?.status ?? 'PENDING') === 'PENDING';
+  const live = pending && p.direction !== 'NEUTRAL' ? await liveProgress(p, now).catch(() => null) : null;
+  return { ...p, live: live ?? null };
+}
+
 export async function getPairPrediction(pairCode: PairCode, now = new Date()) {
   const active = await activePrediction(pairCode, now);
   return active ? fromRow(active) : null;
