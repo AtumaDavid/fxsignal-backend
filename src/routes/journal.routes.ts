@@ -4,6 +4,7 @@ import { prisma } from '../lib/prisma.js';
 import { fromRow } from '../lib/predictions.js';
 import { pipSize } from '../lib/market.js';
 import { asyncRoute } from '../middleware/asyncRoute.js';
+import { emitToUser } from '../lib/realtime.js';
 import type { Direction, PairCode, Prediction } from '../lib/model.js';
 import { slippagePips } from '../lib/execution.js';
 import { readRiskPrefs } from '../lib/riskPrefs.js';
@@ -335,6 +336,7 @@ router.put(
       create: { userId, predictionId, ...fields },
       update: fields,
     });
+    emitToUser(userId, 'journal:changed');
     res.json(toTrade(trade, prediction));
   })
 );
@@ -345,9 +347,9 @@ router.delete(
     const predictionId = Number(req.params.predictionId);
     if (!Number.isInteger(predictionId))
       return res.status(400).json({ error: 'Unknown signal.' });
-    await prisma.userTrade.deleteMany({
-      where: { userId: Number(req.user?.sub), predictionId },
-    });
+    const userId = Number(req.user?.sub);
+    await prisma.userTrade.deleteMany({ where: { userId, predictionId } });
+    emitToUser(userId, 'journal:changed');
     res.status(204).end();
   })
 );

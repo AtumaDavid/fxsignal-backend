@@ -7,7 +7,19 @@ import {
   targetWeek,
 } from '../lib/predictions.js';
 
+import { carryReport } from '../lib/carry.js';
+
 const router = Router();
+
+/** The weekly carry bias and its forward record (tracked, not a signal). */
+router.get('/carry', async (_req, res) => {
+  try {
+    res.json(await carryReport());
+  } catch (error) {
+    console.warn('Carry report unavailable:', error instanceof Error ? error.message : error);
+    res.status(503).json({ error: 'The carry tracker is unavailable right now.' });
+  }
+});
 
 const querySchema = z.object({
   weekKey: z

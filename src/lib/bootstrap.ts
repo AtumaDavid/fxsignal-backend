@@ -74,6 +74,36 @@ export async function bootstrapDatabase() {
     )`,
     'CREATE UNIQUE INDEX IF NOT EXISTS "SignalEvent_predictionId_kind_key" ON "SignalEvent"("predictionId", "kind")',
     // Admin page: failed alert deliveries and last activity per user.
+    // Carry tracker (carry.ts). Same DDL as `prisma db push`, so either works.
+    `CREATE TABLE IF NOT EXISTS "CarryBias" (
+      "id" SERIAL NOT NULL,
+      "weekKey" TEXT NOT NULL,
+      "weekStart" TIMESTAMP(3) NOT NULL,
+      "pairCode" TEXT NOT NULL,
+      "direction" "Direction" NOT NULL,
+      "foreignRate" DOUBLE PRECISION,
+      "usdRate" DOUBLE PRECISION,
+      "entryPrice" DOUBLE PRECISION,
+      "unitPips" DOUBLE PRECISION,
+      "costPips" DOUBLE PRECISION NOT NULL DEFAULT 0,
+      "exitPrice" DOUBLE PRECISION,
+      "pricePips" DOUBLE PRECISION,
+      "swapPips" DOUBLE PRECISION,
+      "resultUnits" DOUBLE PRECISION,
+      "closedAt" TIMESTAMP(3),
+      "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      CONSTRAINT "CarryBias_pkey" PRIMARY KEY ("id")
+    )`,
+    'CREATE UNIQUE INDEX IF NOT EXISTS "CarryBias_weekKey_pairCode_key" ON "CarryBias"("weekKey", "pairCode")',
+    'CREATE INDEX IF NOT EXISTS "CarryBias_weekStart_idx" ON "CarryBias"("weekStart")',
+    // Research review reminders (researchReview.ts).
+    `CREATE TABLE IF NOT EXISTS "ResearchReview" (
+      "key" TEXT NOT NULL,
+      "notifiedAt" TIMESTAMP(3),
+      "reviewedAt" TIMESTAMP(3),
+      "note" TEXT,
+      CONSTRAINT "ResearchReview_pkey" PRIMARY KEY ("key")
+    )`,
     `CREATE TABLE IF NOT EXISTS "AlertFailure" (
       "id" SERIAL NOT NULL,
       "userId" INTEGER,

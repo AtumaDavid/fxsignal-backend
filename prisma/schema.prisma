@@ -379,3 +379,40 @@ model PaperSignal {
   @@unique([model, pairCode, windowKey])
   @@index([status, expiresAt])
 }
+
+/// Weekly carry bias, tracked forward (not published as a signal). One row
+/// per pair per week: the side that earns the interest-rate gap, entered at
+/// Monday's open and settled at the next Monday's open (carry.ts).
+model CarryBias {
+  id          Int       @id @default(autoincrement())
+  /// Monday of the week, YYYY-MM-DD (UTC).
+  weekKey     String
+  weekStart   DateTime
+  pairCode    String
+  direction   Direction
+  foreignRate Float?
+  usdRate     Float?
+  entryPrice  Float?
+  /// One week's normal move in pips (daily ATR20 × √5): the result unit.
+  unitPips    Float?
+  /// Spread + slippage when a position opened or flipped this week.
+  costPips    Float     @default(0)
+  exitPrice   Float?
+  pricePips   Float?
+  swapPips    Float?
+  resultUnits Float?
+  closedAt    DateTime?
+  createdAt   DateTime  @default(now())
+
+  @@unique([weekKey, pairCode])
+  @@index([weekStart])
+}
+
+/// Research reviews the admin must not forget (researchReview.ts): when each
+/// was last flagged and whether an admin has marked it reviewed.
+model ResearchReview {
+  key        String    @id
+  notifiedAt DateTime?
+  reviewedAt DateTime?
+  note       String?
+}

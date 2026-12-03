@@ -16,7 +16,14 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "backtest:compare": "tsx scripts/backtest-compare.ts",
-    "backtest:exits": "tsx scripts/exit-research.ts"
+    "backtest:exits": "tsx scripts/exit-research.ts",
+    "backtest:research": "tsx scripts/signal-research.ts",
+    "news:import": "tsx scripts/import-news.ts",
+    "backtest:breakout": "tsx scripts/breakout-research.ts",
+    "backtest:news": "tsx scripts/news-surprise-research.ts",
+    "swing:import": "tsx scripts/import-swing-data.ts",
+    "backtest:swing": "tsx scripts/swing-research.ts",
+    "backtest:carry": "tsx scripts/carry-research.ts"
   },
   "dependencies": {
     "@prisma/client": "^6.19.0",
@@ -26,6 +33,7 @@
     "express": "^4.21.2",
     "jsonwebtoken": "^9.0.3",
     "nodemailer": "^10.0.16",
+    "socket.io": "^4.8.4",
     "web-push": "^3.6.7",
     "zod": "^3.24.1"
   },
@@ -37,6 +45,7 @@
     "@types/node": "^22.10.2",
     "@types/nodemailer": "^8.0.2",
     "@types/web-push": "^3.6.4",
+    "dukascopy-node": "^1.52.0",
     "prisma": "^6.19.0",
     "tsx": "^4.19.2",
     "typescript": "^5.7.2",

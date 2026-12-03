@@ -14,6 +14,7 @@ import {
 import { PAIRS, pipSize } from '../lib/market.js';
 import type { PairCode } from '../lib/model.js';
 import { asyncRoute } from '../middleware/asyncRoute.js';
+import { emitToUsers } from '../lib/realtime.js';
 import {
   backtestRunning,
   cachedHistoryAt,
@@ -28,6 +29,7 @@ import {
   type ScoredTrade,
 } from '../lib/analytics.js';
 import { EXECUTION_COST_PIPS } from '../lib/risk.js';
+import { markReviewed, researchReviews } from '../lib/researchReview.js';
 
 /** Owner-only operations view. Mounted behind requireAuth + requireAdmin. */
 const router = Router();
@@ -391,6 +393,10 @@ router.post(
         body,
       })),
     });
+    emitToUsers(
+      targets.map((t) => t.id),
+      'notifications:changed'
+    );
     console.info(
       `Admin ${req.user?.sub} broadcast "${title}" to ${sent.count} users (${audience})`
     );
@@ -670,6 +676,27 @@ router.post(
       return res.status(409).json({ error: 'A backtest is already running.' });
     const id = await startBacktest(parsed.data.months);
     res.status(202).json({ id });
+  })
+);
+
+/** Research milestones: how much live evidence exists and which reviews are due. */
+router.get(
+  '/research-review',
+  asyncRoute(async (_req, res) => {
+    res.json({ milestones: await researchReviews() });
+  })
+);
+
+router.post(
+  '/research-review/:key',
+  asyncRoute(async (req, res) => {
+    const body = z
+      .object({ reviewed: z.boolean(), note: z.string().max(2000).nullable().default(null) })
+      .safeParse(req.body);
+    const key = String(req.params.key);
+    if (!body.success || !/^[a-z0-9-]{3,40}$/.test(key)) return res.status(400).json({ error: 'Invalid review.' });
+    await markReviewed(key, body.data.note, body.data.reviewed);
+    res.json({ milestones: await researchReviews() });
   })
 );
 

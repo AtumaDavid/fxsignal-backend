@@ -17,6 +17,7 @@ import {
   type AlertTargets,
 } from '../lib/externalAlerts.js';
 import { asyncRoute } from '../middleware/asyncRoute.js';
+import { emitToUser } from '../lib/realtime.js';
 import { rateLimit } from '../middleware/rateLimit.js';
 
 const router = Router();
@@ -116,6 +117,7 @@ router.post(
       where: { userId, readAt: null, ...(ids ? { id: { in: ids } } : {}) },
       data: { readAt: new Date() },
     });
+    emitToUser(userId, 'notifications:changed');
     res.status(204).end();
   })
 );
@@ -129,6 +131,7 @@ router.delete(
     if (!Number.isInteger(id))
       return res.status(400).json({ error: 'Unknown notification.' });
     await prisma.notification.deleteMany({ where: { id, userId } });
+    emitToUser(userId, 'notifications:changed');
     res.status(204).end();
   })
 );
@@ -152,6 +155,7 @@ router.delete(
           ? { userId }
           : { userId, readAt: { not: null } },
     });
+    emitToUser(userId, 'notifications:changed');
     res.status(204).end();
   })
 );
@@ -203,6 +207,7 @@ const prefsSchema = z.object({
     result: z.boolean(),
     checkpoint: z.boolean(),
     myTrades: z.boolean(),
+    news: z.boolean().default(false),
   }),
 });
 

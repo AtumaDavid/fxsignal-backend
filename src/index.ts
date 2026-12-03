@@ -9,6 +9,8 @@ import { bootstrapDatabase } from './lib/bootstrap.js';
 import { checkDatabase, prisma } from './lib/prisma.js';
 import { maintainMarketData, onCandleClose } from './lib/predictions.js';
 import { pollTelegram } from './lib/externalAlerts.js';
+import { announceUpcomingNews } from './lib/alerts.js';
+import { closeRealtime, initRealtime } from './lib/realtime.js';
 import { requireAdmin, requireAuth } from './middleware/auth.js';
 import { rateLimit } from './middleware/rateLimit.js';
 import authRoutes from './routes/auth.routes.js';
@@ -183,16 +185,25 @@ async function start() {
     );
     // Telegram chat linking (no-op unless TELEGRAM_BOT_TOKEN is set).
     void pollTelegram();
+    // Opt-in "big news in 30 minutes" alerts.
+    announceUpcomingNews().catch((error) =>
+      console.warn(
+        'News heads-up failed.',
+        error instanceof Error ? error.message : error
+      )
+    );
   }, 60_000);
 
   const server = app.listen(port, () => {
     console.log(`FXSignal API listening on http://localhost:${port}`);
   });
+  initRealtime(server, isAllowedOrigin);
 
   const shutdown = (signal: string) => {
     console.log(`${signal} received, shutting down.`);
     clearInterval(maintenanceTimer);
     clearInterval(candleTimer);
+    closeRealtime();
     server.close(() => {
       void prisma.$disconnect().finally(() => process.exit(0));
     });

@@ -14,6 +14,9 @@ import { EXECUTION_COST_PIPS } from './risk.js';
 export const MAX_SPREAD_PIPS: Record<PairCode, number> = {
   'EUR/USD': 2.0,
   'USD/JPY': 2.5,
+  'GBP/USD': 2.5,
+  'AUD/USD': 2.2,
+  'USD/CAD': 2.8,
 };
 /** Samples older than this are not "live". */
 export const SPREAD_FRESH_MS = 3 * 60_000;

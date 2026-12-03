@@ -11,6 +11,10 @@ import type { LiveMarketEvent } from './liveData.js';
 const SPREAD_AND_SLIPPAGE_PIPS: Record<PairCode, number> = {
   'EUR/USD': 1.2,
   'USD/JPY': 1.5,
+  // Research pairs: typical standard-account spread plus slippage.
+  'GBP/USD': 1.6,
+  'AUD/USD': 1.4,
+  'USD/CAD': 1.9,
 };
 
 /**
@@ -25,10 +29,12 @@ export const COMMISSION_PIPS = Math.max(0, Number(process.env.COMMISSION_PIPS ??
  * commission. Deducted from every filled backtest trade, and built into the
  * target so 2R is 2R after costs.
  */
-export const EXECUTION_COST_PIPS: Record<PairCode, number> = {
-  'EUR/USD': Number((SPREAD_AND_SLIPPAGE_PIPS['EUR/USD'] + COMMISSION_PIPS).toFixed(2)),
-  'USD/JPY': Number((SPREAD_AND_SLIPPAGE_PIPS['USD/JPY'] + COMMISSION_PIPS).toFixed(2)),
-};
+export const EXECUTION_COST_PIPS = Object.fromEntries(
+  Object.entries(SPREAD_AND_SLIPPAGE_PIPS).map(([pair, pips]) => [
+    pair,
+    Number((pips + COMMISSION_PIPS).toFixed(2)),
+  ])
+) as Record<PairCode, number>;
 
 /** Slippage added on top of a real (bid/ask history) spread. */
 export const SLIPPAGE_PIPS = 0.2;

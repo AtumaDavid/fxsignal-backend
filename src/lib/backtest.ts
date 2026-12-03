@@ -2,6 +2,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import { Prisma } from '@prisma/client';
 import { prisma } from './prisma.js';
+import { emitToAdmins } from './realtime.js';
 import { withCredits } from './rateCache.js';
 import { candleTime, type LiveMarketEvent } from './liveData.js';
 import {
@@ -40,6 +41,7 @@ import type { PairCode, ReasonCode } from './model.js';
 import type { SignalFeatures } from './regime.js';
 import { strategySnapshot } from './strategy.js';
 import { fetchOandaHistory } from './oanda.js';
+import { fetchDukascopyHistory } from './dukascopy.js';
 import {
   COMMISSION_PIPS,
   SLIPPAGE_PIPS,
@@ -181,11 +183,13 @@ export async function fetchHistory(
 export async function loadHistories(
   from: Date,
   to: Date,
-  /** oanda: bid/ask history (real spreads); twelvedata: single-price candles. */
-  source: 'twelvedata' | 'oanda' = 'twelvedata'
+  /** oanda / dukascopy: bid/ask history (real spreads); twelvedata: single-price candles. */
+  source: 'twelvedata' | 'oanda' | 'dukascopy' = 'twelvedata',
+  /** Default: the published pairs. Research adds RESEARCH_PAIRS. */
+  pairs: PairCode[] = PAIRS
 ): Promise<Partial<Record<PairCode, HistorySet>>> {
   const out: Partial<Record<PairCode, HistorySet>> = {};
-  for (const pair of PAIRS) {
+  for (const pair of pairs) {
     const history: HistorySet = {};
     for (const tf of INTRADAY_TIMEFRAMES) {
       const start = new Date(
@@ -194,7 +198,9 @@ export async function loadHistories(
       history[tf] =
         source === 'oanda'
           ? await fetchOandaHistory(pair, tf, start, to)
-          : await fetchHistory(pair, tf, start, to);
+          : source === 'dukascopy'
+            ? await fetchDukascopyHistory(pair, tf, start, to)
+            : await fetchHistory(pair, tf, start, to);
     }
     out[pair] = history;
   }
@@ -492,7 +498,7 @@ export function simulatePortfolio(
   /** Engine variant to replay (default: the live engine). */
   engine: Pick<
     NonNullable<Parameters<typeof buildDeterministicSignal>[6]>,
-    'levelModel' | 'entryTrigger' | 'requireRoom' | 'zoneSources' | 'filters'
+    'levelModel' | 'entryTrigger' | 'requireRoom' | 'zoneSources' | 'filters' | 'fade'
   > = {},
   rules: PortfolioRules = {}
 ): SimulationResult {
@@ -504,7 +510,11 @@ export function simulatePortfolio(
     setupCooldownMs: SETUP_COOLDOWN_MS,
     ...rules,
   };
-  const pairs = PAIRS.filter((p) => histories[p]);
+  // Published pairs first (stable order), then any research pairs loaded.
+  const pairs = [
+    ...PAIRS.filter((p) => histories[p]),
+    ...(Object.keys(histories) as PairCode[]).filter((p) => !PAIRS.includes(p)),
+  ];
   const trades: BacktestTrade[] = [];
   let standAsides = 0;
   let skippedOpen = 0;
@@ -1168,7 +1178,11 @@ export async function startBacktest(months: number): Promise<number> {
         .catch(() => undefined);
     } finally {
       running = null;
+      // After `running` is cleared, so the refetch sees running: false.
+      emitToAdmins('backtest:changed');
     }
   })();
+  // Other open admin tabs show the new RUNNING row straight away.
+  emitToAdmins('backtest:changed');
   return run.id;
 }

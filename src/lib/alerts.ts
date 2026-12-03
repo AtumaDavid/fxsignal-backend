@@ -1,9 +1,11 @@
 import nodemailer, { type Transporter } from 'nodemailer';
 import webpush from 'web-push';
+import { emitToUser } from './realtime.js';
 import { Prisma } from '@prisma/client';
 import { prisma } from './prisma.js';
 import type { Prediction } from './model.js';
 import { mt5Drawdown, readRiskPrefs } from './riskPrefs.js';
+import { PAIRS } from './market.js';
 import {
   readAlertTargets,
   sendDiscord,
@@ -39,11 +41,13 @@ export type AlertKind =
   | 'ENTRY_BLOCKED_NEWS'
   | 'SETUP_VOID'
   | 'TRADING_PAUSED'
-  | 'MY_TRADE_CLOSED';
+  | 'MY_TRADE_CLOSED'
+  /** A high-impact release for a published pair is 30 minutes away (opt-in). */
+  | 'NEWS_SOON';
 
 /** Groups the user can switch on/off. */
 export type AlertGroup =
-  'newSignal' | 'entry' | 'result' | 'checkpoint' | 'myTrades';
+  'newSignal' | 'entry' | 'result' | 'checkpoint' | 'myTrades' | 'news';
 
 const GROUP_OF: Record<AlertKind, AlertGroup> = {
   SIGNAL_NEW: 'newSignal',
@@ -65,6 +69,7 @@ const GROUP_OF: Record<AlertKind, AlertGroup> = {
   SETUP_VOID: 'checkpoint',
   TRADING_PAUSED: 'checkpoint',
   MY_TRADE_CLOSED: 'myTrades',
+  NEWS_SOON: 'news',
 };
 
 export interface AlertPrefs {
@@ -87,6 +92,8 @@ export const DEFAULT_ALERT_PREFS: AlertPrefs = {
     result: true,
     checkpoint: true,
     myTrades: true,
+    // Opt-in: a heads-up for every big release would be noise for most users.
+    news: false,
   },
 };
 
@@ -118,6 +125,20 @@ function mailer(): Transporter | null {
     auth: { user: process.env.SMTP_USER, pass: process.env.SMTP_PASS },
   });
   return transporter;
+}
+
+/** Plain email outside the alert preferences (admin reminders). No-op without SMTP. */
+export async function sendPlainEmail(to: string, subject: string, body: string, path: string) {
+  const mail = mailer();
+  if (!mail) return false;
+  await mail.sendMail({
+    from: process.env.EMAIL_FROM ?? process.env.SMTP_USER,
+    to,
+    subject,
+    text: `${body}\n\n${APP_URL}${path}`,
+    html: emailHtml(subject, body, path),
+  });
+  return true;
 }
 
 export function emailConfigured() {
@@ -228,6 +249,7 @@ async function deliverTo(
       predictionId: alert.predictionId,
     },
   });
+  emitToUser(user.id, 'notifications:changed');
 
   const mail = prefs.channels.email ? mailer() : null;
   if (mail) {
@@ -368,7 +390,7 @@ function side(p: Prediction) {
 
 function px(p: Prediction, value: number | null | undefined) {
   if (value === null || value === undefined) return '—';
-  return value.toFixed(p.pairCode === 'EUR/USD' ? 5 : 3);
+  return value.toFixed(p.pairCode.endsWith('/JPY') ? 3 : 5);
 }
 
 function pips(value: number | null | undefined) {
@@ -506,16 +528,13 @@ export async function announceSignalEvent(
 ) {
   const predictionId = Number(p.id);
   if (!Number.isFinite(predictionId)) return;
-  try {
-    await prisma.signalEvent.create({ data: { predictionId, kind } });
-  } catch (error) {
-    if (
-      error instanceof Prisma.PrismaClientKnownRequestError &&
-      error.code === 'P2002'
-    )
-      return;
-    throw error;
-  }
+  // skipDuplicates: a repeat is a quiet no-op (count 0). A create() that hits
+  // the unique index works too, but Prisma logs every such refusal as an error.
+  const { count } = await prisma.signalEvent.createMany({
+    data: [{ predictionId, kind }],
+    skipDuplicates: true,
+  });
+  if (count === 0) return;
   if (options.silent) return;
   const { title, body } = composeAlert(kind, p, extra);
   console.info(`Alert ${kind} #${predictionId}: ${title}`);
@@ -549,6 +568,61 @@ export async function announceMyTradeClosed(
     },
     userId
   );
+}
+
+/** Alert this long before a high-impact release… */
+const NEWS_ALERT_LEAD_MS = 30 * 60_000;
+/** …but not when it is already this close (e.g. the first tick after a restart). */
+const NEWS_ALERT_MIN_LEAD_MS = 5 * 60_000;
+/** Release times already announced by this process (the database check covers restarts). */
+const announcedNews = new Set<string>();
+
+const hhmm = (ms: number) => new Date(ms).toISOString().slice(11, 16);
+
+/**
+ * Opt-in heads-up ("news" alerts) 30 minutes before a high-impact release for
+ * a published pair's currency. Releases at the same minute (NFP, unemployment
+ * and earnings) are one alert. Run every minute by the server.
+ */
+export async function announceUpcomingNews(now = new Date()) {
+  const rows = await prisma.marketEvent.findMany({
+    where: {
+      impact: 'HIGH',
+      eventDate: {
+        gte: new Date(now.getTime() + NEWS_ALERT_MIN_LEAD_MS),
+        lte: new Date(now.getTime() + NEWS_ALERT_LEAD_MS),
+      },
+    },
+    orderBy: { eventDate: 'asc' },
+  });
+  const byTime = new Map<number, typeof rows>();
+  for (const row of rows) {
+    if (!PAIRS.some((p) => p.split('/').includes(row.currency))) continue;
+    const at = row.eventDate.getTime();
+    byTime.set(at, [...(byTime.get(at) ?? []), row]);
+  }
+  for (const [at, group] of byTime) {
+    const key = new Date(at).toISOString();
+    if (announcedNews.has(key)) continue;
+    const names = group.map((e) => `${e.currency} ${e.title}`);
+    const headline =
+      names.length > 2 ? `${names.slice(0, 2).join(', ')} +${names.length - 2} more` : names.join(' and ');
+    // Stable per release time, so it doubles as the restart-proof dedupe key.
+    const title = `Big news at ${hhmm(at)} UTC: ${headline}`.slice(0, 180);
+    announcedNews.add(key);
+    const already = await prisma.notification.findFirst({
+      where: { kind: 'NEWS_SOON', title },
+      select: { id: true },
+    });
+    if (already) continue;
+    const pairs = PAIRS.filter((p) => group.some((e) => p.split('/').includes(e.currency)));
+    const minutes = Math.round((at - now.getTime()) / 60_000);
+    const body =
+      `In ${minutes} minutes. No new ${pairs.join(' or ')} signal entries ` +
+      `${hhmm(at - 30 * 60_000)}–${hhmm(at + 30 * 60_000)} UTC. Expect fast moves and wider spreads.`;
+    console.info(`Alert NEWS_SOON ${key}: ${title}`);
+    await fanOut({ kind: 'NEWS_SOON', title, body, predictionId: null, path: '/app/calendar' });
+  }
 }
 
 /** Test message on every enabled channel for one user. */

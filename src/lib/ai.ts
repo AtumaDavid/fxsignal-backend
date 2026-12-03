@@ -19,6 +19,9 @@ export interface AiPredictionAnalysis {
 const PIP_SIZE: Record<PairCode, number> = {
   'EUR/USD': 0.0001,
   'USD/JPY': 0.01,
+  'GBP/USD': 0.0001,
+  'AUD/USD': 0.0001,
+  'USD/CAD': 0.0001,
 };
 
 // Deterministic guard-rails applied AFTER parsing, so the model can never
@@ -53,7 +56,7 @@ interface LevelSet {
 export function normalizeLevels<T extends LevelSet>(prediction: T): T {
   const pip = PIP_SIZE[prediction.pairCode];
   const roundToPip = (value: number) =>
-    Number(value.toFixed(prediction.pairCode === 'EUR/USD' ? 5 : 3));
+    Number(value.toFixed(prediction.pairCode.endsWith('/JPY') ? 3 : 5));
 
   let entryLow = roundToPip(prediction.entryLow);
   let entryHigh = roundToPip(prediction.entryHigh);

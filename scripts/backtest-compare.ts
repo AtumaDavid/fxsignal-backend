@@ -16,7 +16,8 @@
  * (and OANDA_API_TOKEN from a free practice account) the history is bid/ask,
  * and each trade pays the real spread at its fill plus slippage instead of
  * the fixed estimate. News comes from the local calendar table when the
- * database is reachable.
+ * database is reachable, plus the imported history (npm run news:import).
+ * RESEARCH_PAIRS=1 adds GBP/USD, AUD/USD and USD/CAD (backtest only).
  */
 import 'dotenv/config';
 import {
@@ -28,12 +29,15 @@ import {
 } from '../src/lib/backtest.js';
 import { prisma } from '../src/lib/prisma.js';
 import type { LiveMarketEvent } from '../src/lib/liveData.js';
+import { PAIRS, RESEARCH_PAIRS } from '../src/lib/market.js';
+import { dedupe, loadNewsHistory } from '../src/lib/newsHistory.js';
 
 const months = Number(process.env.MONTHS ?? 24);
 const holdoutMonths = Number(process.env.HOLDOUT_MONTHS ?? 6);
 const foldMonths = Number(process.env.WALK_FOLD_MONTHS ?? 3);
 const showHoldout = process.argv.includes('--holdout');
-const source = process.env.HISTORY_SOURCE === 'oanda' ? 'oanda' : 'twelvedata';
+const source = (['oanda', 'dukascopy'] as const).find((s) => s === process.env.HISTORY_SOURCE) ?? 'twelvedata';
+const pairs = process.env.RESEARCH_PAIRS === '1' ? [...PAIRS, ...RESEARCH_PAIRS] : PAIRS;
 
 const to = process.env.TO ? new Date(process.env.TO) : new Date();
 to.setUTCHours(0, 0, 0, 0);
@@ -78,6 +82,20 @@ const SUITES: Record<string, Variant[]> = {
     { name: 'Live filters, scans every H1 close (spec)', engine: LIVE, rules: { ...LIVE_RULES, scans: 'hourly' } },
     { name: 'Live filters, no duplicate-setup cooldown', engine: LIVE, rules: { ...LIVE_RULES, setupCooldownMs: 0 } },
   ],
+  // Research (signal-research.ts): price moved against the Daily/H4 call over
+  // 6–24 h. Same calls, opposite side. Chosen before looking at these results.
+  fade: [
+    { name: 'Live (trend)', engine: LIVE, rules: LIVE_RULES },
+    { name: 'Fade, live filters', engine: { ...LIVE, fade: true }, rules: LIVE_RULES },
+    { name: 'Fade, no filters', engine: { ...UNFILTERED, fade: true }, rules: LIVE_RULES },
+    { name: 'Fade, live filters, window start only', engine: { ...LIVE, fade: true }, rules: { ...LIVE_RULES, scans: 'none' } },
+    { name: 'Fade, live filters, no USD cap / loss limit', engine: { ...LIVE, fade: true }, rules: { ...LIVE_RULES, usdCap: false, dailyLossLimit: false } },
+  ],
+  // The news rule on its own: live rules with and without the calendar.
+  news: [
+    { name: 'Live, with news', engine: LIVE, rules: LIVE_RULES },
+    { name: 'Live, no news rule', engine: LIVE, rules: LIVE_RULES, news: false },
+  ],
   selected: [
     { name: 'No filters (baseline)', engine: UNFILTERED, rules: LIVE_RULES },
     { name: 'Live filters (agreement + volatility guard)', engine: LIVE, rules: LIVE_RULES },
@@ -87,6 +105,10 @@ const suite = process.env.SUITE ?? 'models';
 const VARIANTS = SUITES[suite] ?? SUITES.models;
 
 async function storedEvents(): Promise<LiveMarketEvent[]> {
+  return dedupe([...(await databaseEvents()), ...(await loadNewsHistory(from, to))]);
+}
+
+async function databaseEvents(): Promise<LiveMarketEvent[]> {
   try {
     const rows = await prisma.marketEvent.findMany({
       where: { eventDate: { gte: from, lte: to } },
@@ -127,8 +149,9 @@ async function main() {
       `holdout ${from.toISOString().slice(0, 10)} → ${devFrom.toISOString().slice(0, 10)}` +
       (showHoldout ? ' (REPORTED — use once)' : ' (locked)')
   );
-  const histories = await loadHistories(from, to, source);
-  console.log(`History source: ${source === 'oanda' ? 'OANDA bid/ask (real spreads)' : 'Twelve Data (fixed cost estimate)'}`);
+  const histories = await loadHistories(from, to, source, pairs);
+  console.log(`Pairs: ${pairs.join(', ')}`);
+  console.log(`History source: ${source === 'twelvedata' ? 'Twelve Data (fixed cost estimate)' : `${source === 'oanda' ? 'OANDA' : 'Dukascopy'} bid/ask (real spreads)`}`);
   const events = await storedEvents();
   console.log(`${events.filter((e) => e.impact === 'HIGH').length} high-impact events in range.\n`);
 

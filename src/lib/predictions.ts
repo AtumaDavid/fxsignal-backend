@@ -95,6 +95,9 @@ import {
   type ZoneSourceSet,
 } from './zones.js';
 import { announceMyTradeClosed, announceSignalEvent } from './alerts.js';
+import { emitToAll, emitToUser } from './realtime.js';
+import { maintainCarry } from './carry.js';
+import { remindResearchReviews } from './researchReview.js';
 
 const pairs: PairCode[] = [...PAIRS];
 
@@ -451,6 +454,12 @@ export function buildDeterministicSignal(
     zoneSources?: ZoneSourceSet;
     /** Direction and regime filters; see DirectionFilters. */
     filters?: DirectionFilters;
+    /**
+     * Research only (backtest): trade against the Daily/H4 call, with levels
+     * built for that side. Every filter still applies to the original call.
+     * The direction research found price moves against the call over 6–24 h.
+     */
+    fade?: boolean;
   } = {}
 ): DeterministicSignal | null {
   const levelModel = options.levelModel ?? 'atr';
@@ -557,7 +566,13 @@ export function buildDeterministicSignal(
     ? Math.min(...recentH1.map((c) => c.low))
     : h1.swingLow;
 
-  let direction = conf.direction;
+  let direction: Direction = options.fade
+    ? conf.direction === 'LONG'
+      ? 'SHORT'
+      : conf.direction === 'SHORT'
+        ? 'LONG'
+        : 'NEUTRAL'
+    : conf.direction;
   const costPips = EXECUTION_COST_PIPS[pair];
   let levels = buildDayTradeLevels(
     pair,
@@ -1155,7 +1170,7 @@ async function liveIntradayPredictions(
   const info = sessionInfo(now);
   const events = await fetchLiveEvents(now).catch((error) => {
     console.warn(
-      'Trading Economics calendar unavailable for signal context.',
+      'Economic calendar unavailable for signal context.',
       error instanceof Error ? error.message : error
     );
     return [] as LiveMarketEvent[];
@@ -3165,6 +3180,8 @@ export async function maintainMarketData(
   const started = Date.now();
   maintenanceRun = runMaintenance(now, { force })
     .then(() => {
+      // Signals may have been created or settled: open dashboards refetch.
+      emitToAll('dashboard:changed');
       ops.maintenance = {
         at: new Date().toISOString(),
         ms: Date.now() - started,
@@ -3229,6 +3246,8 @@ export function onCandleClose(now = new Date()) {
   if (candleLoopRun) return candleLoopRun;
   ops.candleLoopAt = now.toISOString();
   candleLoopRun = (async () => {
+    // Most ticks are no-ops; only tell clients when an H1 or M15 pass ran.
+    const before = `${lastH1Pass}:${lastTrackedM15}`;
     await manageOnH1Close(now).catch((error) =>
       console.warn(
         'H1 checkpoint failed.',
@@ -3241,6 +3260,8 @@ export function onCandleClose(now = new Date()) {
         error instanceof Error ? error.message : error
       )
     );
+    if (`${lastH1Pass}:${lastTrackedM15}` !== before)
+      emitToAll('dashboard:changed');
   })().finally(() => {
     candleLoopRun = null;
   });
@@ -3312,7 +3333,10 @@ async function trackOnM15Close(now: Date) {
         .filter((c) => candleTime(c) + span <= now.getTime())
         .sort((x, y) => candleTime(x) - candleTime(y));
       if (!ordered.length || candleTime(ordered[0]) > from.getTime()) continue;
-      return ordered.filter((c) => candleTime(c) + span > from.getTime());
+      const since = ordered.filter((c) => candleTime(c) + span > from.getTime());
+      // Published less than a candle ago: nothing has closed since, so there
+      // is nothing to replay yet (an empty list used to crash the loop).
+      return since.length > 0 ? since : null;
     }
     return null;
   };
@@ -3428,6 +3452,7 @@ async function trackOnM15Close(now: Date) {
         exitReason: reason,
       },
     });
+    emitToUser(trade.userId, 'journal:changed');
     await announceMyTradeClosed(
       trade.userId,
       p,
@@ -3481,6 +3506,20 @@ async function runMaintenance(now: Date, options?: { force?: boolean }) {
     );
   }
   await pruneSpreadSamples(now).catch(() => undefined);
+  // Weekly carry bias: recorded Monday, settled the next Monday (carry.ts).
+  await maintainCarry(now).catch((error) =>
+    console.warn(
+      'Carry tracker failed.',
+      error instanceof Error ? error.message : error
+    )
+  );
+  // Research milestones that are due: remind the admins (monthly until reviewed).
+  await remindResearchReviews(now).catch((error) =>
+    console.warn(
+      'Research review reminder failed.',
+      error instanceof Error ? error.message : error
+    )
+  );
   await settlePaperSignals(now).catch((error) =>
     console.warn(
       'Paper settlement failed.',

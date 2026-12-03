@@ -171,14 +171,19 @@ export function weekBounds(date = new Date()): {
 
 // ---- Pair helpers -----------------------------------------------------------
 
+/** Published pairs. Everything live (maintenance, routes, alerts) uses these. */
 export const PAIRS: PairCode[] = ['EUR/USD', 'USD/JPY'];
 
+/** Backtest-only pairs (RESEARCH_PAIRS=1 in the backtest scripts). */
+export const RESEARCH_PAIRS: PairCode[] = ['GBP/USD', 'AUD/USD', 'USD/CAD'];
+
+/** JPY-quoted pairs move in 0.01s; the others in 0.0001s. */
 export function pipSize(pair: PairCode): number {
-  return pair === 'EUR/USD' ? 0.0001 : 0.01;
+  return pair.endsWith('/JPY') ? 0.01 : 0.0001;
 }
 
 export function decimals(pair: PairCode): number {
-  return pair === 'EUR/USD' ? 5 : 3;
+  return pair.endsWith('/JPY') ? 3 : 5;
 }
 
 export function toPips(pair: PairCode, priceDistance: number): number {

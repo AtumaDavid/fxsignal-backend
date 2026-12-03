@@ -81,6 +81,25 @@ curl -i https://fxsignal.duckdns.org/health        # from anywhere
   - `COMMISSION_PIPS`: only for a raw-spread account, e.g. `0.7`.
   - From the last release: `SIGNAL_LEVEL_MODEL`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_BOT_USERNAME`, `OANDA_API_TOKEN`.
 - [ ] MT5 users: download the sync add-on again (v1.1), compile it once in MetaEditor, and reattach it (if not done last release).
+- [ ] **Nginx: allow WebSockets** (live updates, once only). The app now opens a Socket.IO connection at `/api/socket.io/`. Add this block to the `server { ... }` for `fxsignal.duckdns.org`, above the existing `location /api` block, then run `sudo nginx -t && sudo systemctl reload nginx`:
+
+  ```nginx
+  location /api/socket.io/ {
+      proxy_pass http://localhost:4004;
+      proxy_http_version 1.1;
+      proxy_set_header Upgrade $http_upgrade;
+      proxy_set_header Connection "upgrade";
+      proxy_set_header Host $host;
+      proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+      proxy_read_timeout 120s;
+  }
+  ```
+
+  Without it the app still works: Socket.IO falls back to HTTP long-polling, and the slow timers remain as a backstop. To check it, open the app, then DevTools → Network → WS: a `socket.io` connection with status **101** means it's live.
+- [ ] Economic calendar now comes from ForexFactory's free feed (no key). Nothing to set. `TRADING_ECONOMICS_API_KEY` is no longer used unless `CALENDAR_PROVIDER=tradingeconomics`. After the restart, the log should no longer show "Trading Economics… 401".
+- [ ] **Carry tracker: add `FRED_API_KEY` to the server's `.env`** (free key from fred.stlouisfed.org, the same one you use locally). Without it the Outlook page shows no carry rows, and the log says the rates are unavailable. The `CarryBias` table is created on its own at startup, so no `db push` is needed for it. The first week is recorded on the Monday after deploy, at 00:15 UTC or later.
+- [ ] **Research review reminders** (Admin → Research review): nothing to run, because the `ResearchReview` table is created at startup. The reminders go to the addresses in `ADMIN_EMAILS`, in the app and by email when SMTP is set. Check both are set on the server.
+- [ ] Keep PM2 at **one instance** (fork mode). Live events are held in memory; running several instances would need the Socket.IO Redis adapter.
 
 What changes for subscribers: calls now need Daily and H4 to agree, and stand aside at extreme volatility. That means fewer signals, and stand-asides show the reason. The same setup is not republished within 6 hours.
 

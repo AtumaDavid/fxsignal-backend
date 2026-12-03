@@ -11,6 +11,7 @@ import {
 import { roundToPip } from '../lib/market.js';
 import { recordQuotes, spreadPips } from '../lib/execution.js';
 import { asyncRoute } from '../middleware/asyncRoute.js';
+import { emitToUser } from '../lib/realtime.js';
 import type { PairCode } from '../lib/model.js';
 
 function hashKey(key: string) {
@@ -264,6 +265,8 @@ mt5SyncRouter.post(
           : {}),
       },
     });
+    emitToUser(link.userId, 'mt5:changed');
+    if (written > 0) emitToUser(link.userId, 'journal:changed');
     res.json({
       positions: positions.length,
       matched: positions.length - unmatched,

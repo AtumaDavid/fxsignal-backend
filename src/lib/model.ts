@@ -1,5 +1,9 @@
 import { nextWindowStart } from './market.js';
-export type PairCode = 'EUR/USD' | 'USD/JPY';
+/** Pairs the app publishes signals for. */
+export type LivePair = 'EUR/USD' | 'USD/JPY';
+/** Backtest-only pairs: a bigger sample for research, never published. */
+export type ResearchPair = 'GBP/USD' | 'AUD/USD' | 'USD/CAD';
+export type PairCode = LivePair | ResearchPair;
 export type Direction = 'LONG' | 'SHORT' | 'NEUTRAL';
 export type Impact = 'LOW' | 'MEDIUM' | 'HIGH';
 export type OutcomeStatus =

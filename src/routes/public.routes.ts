@@ -4,6 +4,7 @@ import { buildPerformance } from '../lib/performance.js';
 import { getHistory } from '../lib/predictions.js';
 import { prisma } from '../lib/prisma.js';
 import { asyncRoute } from '../middleware/asyncRoute.js';
+import { carryReport } from '../lib/carry.js';
 
 const router = Router();
 
@@ -41,10 +42,41 @@ router.get('/track-record', async (req, res) => {
     const settled = rows.filter(
       (row) => row.outcome?.status !== 'PENDING' && row.direction !== 'NEUTRAL'
     );
+    // Results in R (pips ÷ the trade's own stop), so pairs with different
+    // pip sizes count alike; worst peak-to-trough run of the cumulative R.
+    const scored = settled
+      .filter(
+        (row) =>
+          ['HIT', 'MISSED', 'BREAKEVEN', 'CLOSED_EARLY'].includes(row.outcome?.status ?? '') &&
+          row.outcome?.movementPips != null &&
+          row.stopPips
+      )
+      .sort((a, b) => Date.parse(String(a.expiresAt)) - Date.parse(String(b.expiresAt)));
+    let run = 0;
+    let peak = 0;
+    let maxDrawdownR = 0;
+    let totalR = 0;
+    for (const row of scored) {
+      const r = row.outcome!.movementPips! / row.stopPips!;
+      totalR += r;
+      run += r;
+      peak = Math.max(peak, run);
+      maxDrawdownR = Math.max(maxDrawdownR, peak - run);
+    }
+    const carry = await carryReport()
+      .then((c) => c.record)
+      .catch(() => null);
     const body = {
       days,
       generatedAt: new Date().toISOString(),
       ...buildPerformance(rows),
+      rStats: {
+        trades: scored.length,
+        totalR: Number(totalR.toFixed(2)),
+        avgR: scored.length ? Number((totalR / scored.length).toFixed(3)) : null,
+        maxDrawdownR: Number(maxDrawdownR.toFixed(2)),
+      },
+      carry,
       recent: settled.slice(0, 25).map((row) => ({
         id: row.id,
         pairCode: row.pairCode,

@@ -218,14 +218,14 @@ interface TradingEconomicsEvent {
 export async function fetchLiveEvents(
   now = new Date()
 ): Promise<LiveMarketEvent[]> {
-  return fetchEventsRange(now, 2, 'tradingeconomics:calendar');
+  return fetchEventsRange(now, 2, `${calendarProvider()}:calendar`);
 }
 
 /** Week-ahead calendar for the weekend outlook (Monday → Sunday). */
 export async function fetchWeekEvents(
   weekStart: Date
 ): Promise<LiveMarketEvent[]> {
-  const key = `tradingeconomics:week:${weekStart.toISOString().slice(0, 10)}`;
+  const key = `${calendarProvider()}:week:${weekStart.toISOString().slice(0, 10)}`;
   return fetchEventsRange(weekStart, 7, key);
 }
 
@@ -246,10 +246,74 @@ async function fetchEventsRange(
   });
 }
 
-async function fetchLiveEventsLive(
-  now = new Date(),
-  daysAhead = 2
-): Promise<LiveMarketEvent[]> {
+/** Currencies of the published pairs: the only events the engine reads. */
+const CALENDAR_CURRENCIES = ['USD', 'EUR', 'JPY'];
+
+/**
+ * The economic calendar provider. ForexFactory's public weekly feed (default):
+ * free, no key, every currency with impact and forecast. It covers the
+ * current week (Sunday–Saturday, New York) only; next week appears when it
+ * rolls over at the weekend, and every synced event is kept in the database.
+ * CALENDAR_PROVIDER=tradingeconomics uses Trading Economics instead (key needed).
+ */
+function calendarProvider(): 'forexfactory' | 'tradingeconomics' {
+  return process.env.CALENDAR_PROVIDER === 'tradingeconomics' ? 'tradingeconomics' : 'forexfactory';
+}
+
+async function fetchLiveEventsLive(now = new Date(), daysAhead = 2): Promise<LiveMarketEvent[]> {
+  return calendarProvider() === 'tradingeconomics'
+    ? fetchTradingEconomics(now, daysAhead)
+    : fetchForexFactory(now, daysAhead);
+}
+
+interface ForexFactoryRow {
+  title?: string;
+  country?: string;
+  date?: string;
+  impact?: string;
+  forecast?: string;
+  previous?: string;
+}
+
+const FOREX_FACTORY_URL = 'https://nfs.faireconomy.media/ff_calendar_thisweek.json';
+
+/** ForexFactory row → event; null for holidays, other currencies or bad rows. */
+export function fromForexFactory(row: ForexFactoryRow): LiveMarketEvent | null {
+  const currency = String(row.country ?? '').toUpperCase();
+  if (!CALENDAR_CURRENCIES.includes(currency) || !row.title || !row.date) return null;
+  const eventDate = new Date(row.date);
+  if (Number.isNaN(eventDate.getTime())) return null;
+  const impact: Impact | null =
+    row.impact === 'High' ? 'HIGH' : row.impact === 'Medium' ? 'MEDIUM' : row.impact === 'Low' ? 'LOW' : null;
+  if (!impact) return null; // "Holiday" and "Non-Economic"
+  return {
+    // No id in the feed: currency + title + time is stable across refreshes.
+    externalId: `ff-${currency}-${row.title}-${eventDate.toISOString()}`.slice(0, 190),
+    currency,
+    title: row.title,
+    eventDate,
+    impact,
+    forecast: row.forecast ? row.forecast : null,
+    previousValue: row.previous ? row.previous : null,
+  };
+}
+
+async function fetchForexFactory(now: Date, daysAhead: number): Promise<LiveMarketEvent[]> {
+  // One download serves every caller (the feed asks for light polling).
+  const week = await cached(
+    'forexfactory:thisweek',
+    () => getJson<ForexFactoryRow[]>(FOREX_FACTORY_URL, 'ForexFactory', { 'User-Agent': 'FXSignal/2.0' }),
+    { ttlMs: EVENTS_TTL_MS, serveStaleOnError: true }
+  );
+  const from = now.getTime();
+  const to = from + daysAhead * 24 * 60 * 60 * 1000;
+  return week
+    .map(fromForexFactory)
+    .filter((e): e is LiveMarketEvent => e !== null)
+    .filter((e) => e.eventDate.getTime() >= from && e.eventDate.getTime() <= to);
+}
+
+async function fetchTradingEconomics(now: Date, daysAhead: number): Promise<LiveMarketEvent[]> {
   const apiKey = requiredEnv('TRADING_ECONOMICS_API_KEY');
   const end = new Date(now.getTime() + daysAhead * 24 * 60 * 60 * 1000);
   const params = new URLSearchParams({
