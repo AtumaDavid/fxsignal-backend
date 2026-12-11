@@ -416,3 +416,85 @@ model ResearchReview {
   reviewedAt DateTime?
   note       String?
 }
+
+// ---- Nigerian Exchange (NGN Market API, src/lib/ngx) ---------------------------
+// Research data only. The tables are also created by bootstrap.ts (same DDL),
+// so a deploy works before `prisma db push`.
+
+model NgxCompany {
+  symbol            String   @id
+  name              String
+  sector            String?
+  subSector         String?
+  classification    String?
+  sharesOutstanding Float?
+  updatedAt         DateTime @updatedAt
+}
+
+/// One row per stock per trading day: the free end-of-day snapshot, or the
+/// paid chart history imported by scripts/ngx-backfill.ts.
+model NgxDailyPrice {
+  id            Int      @id @default(autoincrement())
+  symbol        String
+  /// Trading date, YYYY-MM-DD (Lagos).
+  date          String
+  open          Float?
+  high          Float?
+  low           Float?
+  close         Float
+  prevClose     Float?
+  volume        Float?
+  valueTraded   Float?
+  marketCap     Float?
+  changePercent Float?
+  /// 'snapshot' (free daily capture) or 'chart' (backfill).
+  source        String
+  createdAt     DateTime @default(now())
+
+  @@unique([symbol, date])
+  @@index([date])
+}
+
+/// Whole-market summary per trading day (All-Share Index, turnover, breadth).
+model NgxMarketDay {
+  date             String   @id
+  asi              Float
+  asiChange        Float?
+  asiChangePercent Float?
+  deals            Int?
+  volume           Float?
+  valueTraded      Float?
+  marketCapEquity  Float?
+  advancers        Int?
+  decliners        Int?
+  unchanged        Int?
+  createdAt        DateTime @default(now())
+}
+
+model NgxIndexDay {
+  id            Int      @id @default(autoincrement())
+  symbol        String
+  date          String
+  name          String?
+  value         Float
+  changePercent Float?
+  createdAt     DateTime @default(now())
+
+  @@unique([symbol, date])
+}
+
+/// Official NGX company filings (results, dividends, AGMs, board changes…).
+model NgxDisclosure {
+  id             Int      @id @default(autoincrement())
+  documentUrl    String   @unique
+  symbol         String?
+  companyName    String
+  title          String
+  category       String?
+  submissionType String?
+  disclosedAt    DateTime
+  createdAt      DateTime @default(now())
+
+  @@index([symbol, disclosedAt])
+  @@index([disclosedAt])
+}

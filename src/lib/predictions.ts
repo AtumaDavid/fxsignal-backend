@@ -97,6 +97,7 @@ import {
 import { announceMyTradeClosed, announceSignalEvent } from './alerts.js';
 import { emitToAll, emitToUser } from './realtime.js';
 import { maintainCarry } from './carry.js';
+import { maintainNgx } from './ngx/collect.js';
 import { remindResearchReviews } from './researchReview.js';
 
 const pairs: PairCode[] = [...PAIRS];
@@ -3520,6 +3521,14 @@ async function runMaintenance(now: Date, options?: { force?: boolean }) {
   await maintainCarry(now).catch((error) =>
     console.warn(
       'Carry tracker failed.',
+      error instanceof Error ? error.message : error
+    )
+  );
+  // Nigerian Exchange data (no-op unless NGN_MARKET_API_KEY is set): end-of-day
+  // prices after the Lagos close, new company filings every 6 hours.
+  await maintainNgx(now).catch((error) =>
+    console.warn(
+      'NGX collector failed.',
       error instanceof Error ? error.message : error
     )
   );

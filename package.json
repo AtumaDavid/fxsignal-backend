@@ -23,7 +23,9 @@
     "backtest:news": "tsx scripts/news-surprise-research.ts",
     "swing:import": "tsx scripts/import-swing-data.ts",
     "backtest:swing": "tsx scripts/swing-research.ts",
-    "backtest:carry": "tsx scripts/carry-research.ts"
+    "backtest:carry": "tsx scripts/carry-research.ts",
+    "ngx:check": "tsx scripts/ngx-check.ts",
+    "ngx:backfill": "tsx scripts/ngx-backfill.ts"
   },
   "dependencies": {
     "@prisma/client": "^6.19.0",

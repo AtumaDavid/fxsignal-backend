@@ -28,6 +28,7 @@ import recapRoutes from './routes/recap.routes.js';
 import riskRoutes from './routes/risk.routes.js';
 import executionRoutes from './routes/execution.routes.js';
 import adminRoutes from './routes/admin.routes.js';
+import ngxRoutes from './routes/ngx.routes.js';
 import { mt5Router, mt5SyncRouter } from './routes/mt5.routes.js';
 
 const app = express();
@@ -107,6 +108,8 @@ app.use('/api/execution', requireAuth, executionRoutes);
 // separate domain via VITE_ADMIN_ONLY=1); this middleware is the real gate.
 const adminLimit = rateLimit(120, 60_000);
 app.use('/api/admin', adminLimit, requireAuth, requireAdmin, adminRoutes);
+// Nigerian Exchange research data (NGN Market API): admin-only for now.
+app.use('/api/ngx', adminLimit, requireAuth, requireAdmin, ngxRoutes);
 app.use('/api/mt5/sync', rateLimit(30, 60_000), mt5SyncRouter);
 app.use('/api/mt5', requireAuth, mt5Router);
 // Unauthenticated, so it gets its own per-IP budget.
