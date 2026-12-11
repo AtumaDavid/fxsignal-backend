@@ -167,6 +167,63 @@ export async function bootstrapDatabase() {
     'CREATE UNIQUE INDEX IF NOT EXISTS "NgxDisclosure_documentUrl_key" ON "NgxDisclosure"("documentUrl")',
     'CREATE INDEX IF NOT EXISTS "NgxDisclosure_symbol_disclosedAt_idx" ON "NgxDisclosure"("symbol", "disclosedAt")',
     'CREATE INDEX IF NOT EXISTS "NgxDisclosure_disclosedAt_idx" ON "NgxDisclosure"("disclosedAt")',
+    // Rolling figures captured from the free company list (picks use them).
+    'ALTER TABLE "NgxDailyPrice" ADD COLUMN IF NOT EXISTS "change7dPercent" DOUBLE PRECISION',
+    'ALTER TABLE "NgxDailyPrice" ADD COLUMN IF NOT EXISTS "change52wPercent" DOUBLE PRECISION',
+    'ALTER TABLE "NgxDailyPrice" ADD COLUMN IF NOT EXISTS "high52w" DOUBLE PRECISION',
+    'ALTER TABLE "NgxDailyPrice" ADD COLUMN IF NOT EXISTS "low52w" DOUBLE PRECISION',
+    // NGX news and AI picks (src/lib/ngx/news.ts, picks.ts).
+    `CREATE TABLE IF NOT EXISTS "NgxNews" (
+      "id" SERIAL NOT NULL,
+      "link" TEXT NOT NULL,
+      "source" TEXT NOT NULL,
+      "title" TEXT NOT NULL,
+      "summary" TEXT,
+      "symbols" TEXT NOT NULL DEFAULT '',
+      "publishedAt" TIMESTAMP(3) NOT NULL,
+      "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      CONSTRAINT "NgxNews_pkey" PRIMARY KEY ("id")
+    )`,
+    'CREATE UNIQUE INDEX IF NOT EXISTS "NgxNews_link_key" ON "NgxNews"("link")',
+    'CREATE INDEX IF NOT EXISTS "NgxNews_publishedAt_idx" ON "NgxNews"("publishedAt")',
+    `CREATE TABLE IF NOT EXISTS "NgxPickRun" (
+      "id" SERIAL NOT NULL,
+      "horizon" TEXT NOT NULL,
+      "period" TEXT NOT NULL,
+      "status" TEXT NOT NULL,
+      "priceDate" TEXT,
+      "asiAtRun" DOUBLE PRECISION,
+      "marketView" TEXT,
+      "model" TEXT,
+      "error" TEXT,
+      "newsCount" INTEGER NOT NULL DEFAULT 0,
+      "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      "finishedAt" TIMESTAMP(3),
+      CONSTRAINT "NgxPickRun_pkey" PRIMARY KEY ("id")
+    )`,
+    'CREATE INDEX IF NOT EXISTS "NgxPickRun_horizon_createdAt_idx" ON "NgxPickRun"("horizon", "createdAt")',
+    `CREATE TABLE IF NOT EXISTS "NgxPick" (
+      "id" SERIAL NOT NULL,
+      "runId" INTEGER NOT NULL,
+      "symbol" TEXT NOT NULL,
+      "action" TEXT NOT NULL,
+      "conviction" INTEGER NOT NULL,
+      "entryPrice" DOUBLE PRECISION NOT NULL,
+      "target" DOUBLE PRECISION,
+      "stop" DOUBLE PRECISION,
+      "rationale" TEXT NOT NULL,
+      "catalysts" JSONB NOT NULL,
+      "risks" JSONB NOT NULL,
+      "indicators" JSONB,
+      "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      CONSTRAINT "NgxPick_pkey" PRIMARY KEY ("id")
+    )`,
+    'CREATE INDEX IF NOT EXISTS "NgxPick_runId_idx" ON "NgxPick"("runId")',
+    'CREATE INDEX IF NOT EXISTS "NgxPick_symbol_idx" ON "NgxPick"("symbol")',
+    `DO $$ BEGIN
+      ALTER TABLE "NgxPick" ADD CONSTRAINT "NgxPick_runId_fkey" FOREIGN KEY ("runId")
+        REFERENCES "NgxPickRun"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+    EXCEPTION WHEN duplicate_object THEN NULL; END $$`,
     // Research review reminders (researchReview.ts).
     `CREATE TABLE IF NOT EXISTS "ResearchReview" (
       "key" TEXT NOT NULL,

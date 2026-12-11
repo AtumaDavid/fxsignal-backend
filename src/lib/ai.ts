@@ -502,3 +502,22 @@ export async function requestWeeklyAnalysis(
   }
   throw lastEmptyError ?? new Error('DeepSeek weekly analysis failed.');
 }
+
+/**
+ * Plain JSON request to the configured DeepSeek model, for features outside
+ * the FX engine (NGX picks). Same streaming call, timeout and token budget.
+ */
+export function deepSeekEnabled() {
+  return process.env.AI_ANALYSIS_ENABLED === 'true' && Boolean(process.env.DEEPSEEK_API_KEY);
+}
+
+export async function requestDeepSeekJson(system: string, user: string) {
+  const apiKey = process.env.DEEPSEEK_API_KEY;
+  if (!apiKey) throw new Error('DEEPSEEK_API_KEY is not configured.');
+  const model = process.env.DEEPSEEK_MODEL ?? 'deepseek-v4-flash';
+  const text = await callDeepSeek(apiKey, model, [
+    { role: 'system', content: system },
+    { role: 'user', content: user },
+  ]);
+  return { model, json: JSON.parse(text) as unknown };
+}

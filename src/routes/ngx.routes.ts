@@ -1,6 +1,10 @@
 import { Router } from 'express';
 import { captureEndOfDay, syncDisclosures } from '../lib/ngx/collect.js';
 import { NgnMarketError, ngnMarketEnabled } from '../lib/ngx/ngnMarket.js';
+import { syncNews } from '../lib/ngx/news.js';
+import { HORIZONS, isRunning, picksOverview, runPicks, runWithResults, type Horizon } from '../lib/ngx/picks.js';
+import { deepSeekEnabled } from '../lib/ai.js';
+import { prisma } from '../lib/prisma.js';
 import {
   ngxDisclosures,
   ngxMarket,
@@ -94,6 +98,67 @@ router.post('/collect', async (_req, res) => {
     res.json({ captured: date, disclosuresAdded: added, status: await ngxStatus() });
   } catch (error) {
     fail(res, 'collect', error);
+  }
+});
+
+// ---- AI picks ---------------------------------------------------------------
+
+const horizonOf = (v: unknown): Horizon | null =>
+  typeof v === 'string' && (HORIZONS as readonly string[]).includes(v.toUpperCase())
+    ? (v.toUpperCase() as Horizon)
+    : null;
+
+router.get('/picks', async (req, res) => {
+  const horizon = horizonOf(req.query.horizon ?? 'WEEK');
+  if (!horizon) return res.status(400).json({ error: 'horizon must be WEEK, MONTH, QUARTER or LONG.' });
+  try {
+    res.json(await picksOverview(horizon));
+  } catch (error) {
+    fail(res, 'picks', error);
+  }
+});
+
+router.get('/picks/runs/:id', async (req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ error: 'Invalid run id.' });
+  try {
+    const run = await runWithResults(id);
+    if (!run) return res.status(404).json({ error: 'Run not found.' });
+    res.json(run);
+  } catch (error) {
+    fail(res, 'pick run', error);
+  }
+});
+
+/** Starts a run now; the client polls GET /picks until it finishes. */
+router.post('/picks/run', async (req, res) => {
+  const horizon = horizonOf(req.body?.horizon);
+  if (!horizon) return res.status(400).json({ error: 'horizon must be WEEK, MONTH, QUARTER or LONG.' });
+  if (!deepSeekEnabled()) {
+    return res.status(503).json({ error: 'AI analysis is off (AI_ANALYSIS_ENABLED and DEEPSEEK_API_KEY).' });
+  }
+  if (isRunning(horizon)) return res.status(409).json({ error: 'A run for this horizon is already in progress.' });
+  // Fresh news first (cheap), then the model in the background.
+  await syncNews(true).catch(() => 0);
+  void runPicks(horizon).catch((error) =>
+    console.warn(`NGX ${horizon} picks failed:`, error instanceof Error ? error.message : error)
+  );
+  res.status(202).json({ started: true, horizon });
+});
+
+router.get('/news', async (req, res) => {
+  const symbol = typeof req.query.symbol === 'string' ? req.query.symbol.trim().toUpperCase() : '';
+  if (symbol && !/^[A-Z0-9.]{1,20}$/.test(symbol)) return res.status(400).json({ error: 'Invalid symbol.' });
+  try {
+    const items = await prisma.ngxNews.findMany({
+      where: symbol ? { symbols: { contains: symbol } } : {},
+      orderBy: { publishedAt: 'desc' },
+      take: Math.min(int(req.query.limit, 30), 100),
+    });
+    // "contains" also matches longer symbols (NB in NBC): keep exact tags only.
+    res.json({ items: symbol ? items.filter((n) => n.symbols.split(',').includes(symbol)) : items });
+  } catch (error) {
+    fail(res, 'news', error);
   }
 });
 

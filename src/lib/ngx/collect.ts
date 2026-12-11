@@ -1,4 +1,6 @@
 import { prisma } from '../prisma.js';
+import { syncNews } from './news.js';
+import { clearStaleRuns, maintainPicks } from './picks.js';
 import {
   allCompanies,
   disclosures,
@@ -58,6 +60,10 @@ export function priceRowFromCompany(c: NgnCompany, date: string) {
     valueTraded: null,
     marketCap: finite(c.market_cap),
     changePercent: finite(c.price_change_percent),
+    change7dPercent: finite(c.change7dPercent),
+    change52wPercent: finite(c.change52wPercent),
+    high52w: finite(c.high52wk),
+    low52w: finite(c.low52wk),
     source: 'snapshot',
   };
 }
@@ -195,12 +201,26 @@ export async function syncDisclosures(force = false, maxPages = 10) {
 }
 
 /** Maintenance hook: no-op unless NGN_MARKET_API_KEY is set. */
+let staleCleared = false;
+
 export async function maintainNgx(now = new Date()) {
   if (!ngnMarketEnabled()) return;
+  if (!staleCleared) {
+    staleCleared = true;
+    await clearStaleRuns().catch(() => undefined);
+  }
+  await syncNews().catch((error) =>
+    console.warn('NGX news sync failed.', error instanceof Error ? error.message : error)
+  );
   await captureEndOfDay(now).catch((error) =>
     console.warn('NGX end-of-day capture failed.', error instanceof Error ? error.message : error)
   );
   await syncDisclosures().catch((error) =>
     console.warn('NGX disclosure sync failed.', error instanceof Error ? error.message : error)
+  );
+  // Runs in the background: an AI run takes a minute or two and must not
+  // hold up the rest of the 10-minute maintenance tick.
+  void maintainPicks(now).catch((error) =>
+    console.warn('NGX picks failed.', error instanceof Error ? error.message : error)
   );
 }

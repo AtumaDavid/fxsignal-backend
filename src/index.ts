@@ -29,6 +29,7 @@ import riskRoutes from './routes/risk.routes.js';
 import executionRoutes from './routes/execution.routes.js';
 import adminRoutes from './routes/admin.routes.js';
 import ngxRoutes from './routes/ngx.routes.js';
+import stocksRoutes from './routes/stocks.routes.js';
 import { mt5Router, mt5SyncRouter } from './routes/mt5.routes.js';
 
 const app = express();
@@ -101,6 +102,7 @@ app.use('/api/candles', requireAuth, candlesRoutes);
 app.use('/api/journal', requireAuth, journalRoutes);
 app.use('/api/notifications', requireAuth, notificationsRoutes);
 app.use('/api/recap', requireAuth, recapRoutes);
+app.use('/api/stocks', rateLimit(60, 60_000), requireAuth, stocksRoutes);
 app.use('/api/risk', requireAuth, riskRoutes);
 app.use('/api/execution', requireAuth, executionRoutes);
 // Owner console: authenticated + ADMIN_EMAILS allowlist, with its own abuse

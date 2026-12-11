@@ -434,22 +434,27 @@ model NgxCompany {
 /// One row per stock per trading day: the free end-of-day snapshot, or the
 /// paid chart history imported by scripts/ngx-backfill.ts.
 model NgxDailyPrice {
-  id            Int      @id @default(autoincrement())
-  symbol        String
+  id               Int      @id @default(autoincrement())
+  symbol           String
   /// Trading date, YYYY-MM-DD (Lagos).
-  date          String
-  open          Float?
-  high          Float?
-  low           Float?
-  close         Float
-  prevClose     Float?
-  volume        Float?
-  valueTraded   Float?
-  marketCap     Float?
-  changePercent Float?
+  date             String
+  open             Float?
+  high             Float?
+  low              Float?
+  close            Float
+  prevClose        Float?
+  volume           Float?
+  valueTraded      Float?
+  marketCap        Float?
+  changePercent    Float?
+  /// Provider's rolling figures at capture time (free plan), null on backfilled rows.
+  change7dPercent  Float?
+  change52wPercent Float?
+  high52w          Float?
+  low52w           Float?
   /// 'snapshot' (free daily capture) or 'chart' (backfill).
-  source        String
-  createdAt     DateTime @default(now())
+  source           String
+  createdAt        DateTime @default(now())
 
   @@unique([symbol, date])
   @@index([date])
@@ -497,4 +502,67 @@ model NgxDisclosure {
 
   @@index([symbol, disclosedAt])
   @@index([disclosedAt])
+}
+
+/// Nigerian business news from public RSS feeds, tagged with the NGX
+/// companies each story mentions (src/lib/ngx/news.ts).
+model NgxNews {
+  id          Int      @id @default(autoincrement())
+  link        String   @unique
+  source      String
+  title       String
+  summary     String?
+  /// Comma-separated NGX symbols the story mentions ("" when market-wide).
+  symbols     String   @default("")
+  publishedAt DateTime
+  createdAt   DateTime @default(now())
+
+  @@index([publishedAt])
+}
+
+/// One AI recommendation run for a horizon (src/lib/ngx/picks.ts).
+model NgxPickRun {
+  id         Int       @id @default(autoincrement())
+  /// WEEK, MONTH, QUARTER or LONG.
+  horizon    String
+  /// The period it covers: 2026-W50, 2026-12, 2026-Q4, 2026-Q4-L.
+  period     String
+  /// RUNNING, DONE or FAILED.
+  status     String
+  /// Trading date of the prices the run used (YYYY-MM-DD).
+  priceDate  String?
+  asiAtRun   Float?
+  marketView String?
+  model      String?
+  error      String?
+  newsCount  Int       @default(0)
+  createdAt  DateTime  @default(now())
+  finishedAt DateTime?
+  picks      NgxPick[]
+
+  @@index([horizon, createdAt])
+}
+
+model NgxPick {
+  id         Int        @id @default(autoincrement())
+  runId      Int
+  run        NgxPickRun @relation(fields: [runId], references: [id], onDelete: Cascade)
+  symbol     String
+  /// BUY, HOLD, SELL or AVOID.
+  action     String
+  conviction Int
+  /// Our own last close when the pick was made (not the model's number).
+  entryPrice Float
+  target     Float?
+  stop       Float?
+  rationale  String
+  /// JSON arrays of short strings.
+  catalysts  Json
+  risks      Json
+  /// The indicator values the model was shown for this stock.
+  indicators Json?
+  createdAt  DateTime   @default(now())
+
+  @@index([runId])
+  @@index([symbol])
 }
