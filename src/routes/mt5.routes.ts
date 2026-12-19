@@ -147,8 +147,14 @@ mt5SyncRouter.post(
       return res.status(400).json({
         error: parsed.error.issues[0]?.message ?? 'Invalid sync payload.',
       });
-    const positions = parsed.data.positions.filter((p) =>
-      pairFromSymbol(p.symbol)
+    // Positions opened before the user last cleared their journal stay out.
+    const owner = await prisma.user.findUnique({
+      where: { id: link.userId },
+      select: { journalResetAt: true },
+    });
+    const resetAt = owner?.journalResetAt?.getTime() ?? 0;
+    const positions = parsed.data.positions.filter(
+      (p) => pairFromSymbol(p.symbol) && p.openTime * 1000 >= resetAt
     ) as Mt5Position[];
 
     // Live bid/ask for the spread check and slippage. A quote older than a
@@ -206,6 +212,17 @@ mt5SyncRouter.post(
       bySignal.set(signal.id, [...(bySignal.get(signal.id) ?? []), position]);
     }
 
+    // The terminal reports every minute, mostly with nothing new. Read what is
+    // stored once and write only rows that changed, so an idle terminal costs
+    // one read instead of an upsert per trade (and no journal refetch).
+    const stored = new Map(
+      (
+        await prisma.userTrade.findMany({
+          where: { userId: link.userId, predictionId: { in: [...bySignal.keys()] } },
+        })
+      ).map((t) => [t.predictionId, t])
+    );
+
     let written = 0;
     for (const [predictionId, group] of bySignal) {
       const fill = aggregatePositions(group);
@@ -227,6 +244,8 @@ mt5SyncRouter.post(
         commission: fill.commission,
         swap: fill.swap,
       };
+      const existing = stored.get(predictionId);
+      if (existing && sameTrade(existing, fields)) continue;
       const spread = spreadNow.get(pair);
       await prisma.userTrade.upsert({
         where: { userId_predictionId: { userId: link.userId, predictionId } },
@@ -271,7 +290,55 @@ mt5SyncRouter.post(
       positions: positions.length,
       matched: positions.length - unmatched,
       unmatched,
-      trades: written,
+      trades: bySignal.size,
+      updated: written,
     });
   })
 );
+
+type StoredTrade = Awaited<ReturnType<typeof prisma.userTrade.findMany>>[number];
+
+/** Same number at the column's precision (Decimal, number or null). */
+function sameNumber(a: unknown, b: number | null | undefined, places: number) {
+  if (a === null || a === undefined) return b === null || b === undefined;
+  if (b === null || b === undefined) return false;
+  return Number(Number(a).toFixed(places)) === Number(b.toFixed(places));
+}
+
+function sameTime(a: Date | null, b: Date | null | undefined) {
+  return (a?.getTime() ?? null) === (b?.getTime() ?? null);
+}
+
+/** True when an upsert with these fields would change nothing. */
+function sameTrade(
+  row: StoredTrade,
+  f: {
+    side: string;
+    entryPrice: number;
+    exitPrice: number | null;
+    lots: number;
+    stopPrice: number | null;
+    targetPrice: number | null;
+    exitedAt: Date | null;
+    exitReason: string | null;
+    source: string;
+    externalRef: string | null;
+    commission: number | null;
+    swap: number | null;
+  }
+) {
+  return (
+    row.side === f.side &&
+    sameNumber(row.entryPrice, f.entryPrice, 6) &&
+    sameNumber(row.exitPrice, f.exitPrice, 6) &&
+    sameNumber(row.lots, f.lots, 2) &&
+    sameNumber(row.stopPrice, f.stopPrice, 6) &&
+    sameNumber(row.targetPrice, f.targetPrice, 6) &&
+    sameTime(row.exitedAt, f.exitedAt) &&
+    row.exitReason === f.exitReason &&
+    row.source === f.source &&
+    (row.externalRef ?? null) === (f.externalRef ?? null) &&
+    sameNumber(row.commission, f.commission, 2) &&
+    sameNumber(row.swap, f.swap, 2)
+  );
+}

@@ -275,6 +275,12 @@ export async function bootstrapDatabase() {
     )`,
     'CREATE UNIQUE INDEX IF NOT EXISTS "Mt5Link_userId_key" ON "Mt5Link"("userId")',
     'CREATE UNIQUE INDEX IF NOT EXISTS "Mt5Link_tokenHash_key" ON "Mt5Link"("tokenHash")',
+    // "Clear journal": MT5 sync skips positions opened before this.
+    'ALTER TABLE "User" ADD COLUMN IF NOT EXISTS "journalResetAt" TIMESTAMP(3)',
+    // Read-path indexes: win/loss counts and open-trade lookups filter on
+    // outcome status; history filters on expiry.
+    'CREATE INDEX IF NOT EXISTS "PredictionOutcome_status_idx" ON "PredictionOutcome"("status")',
+    'CREATE INDEX IF NOT EXISTS "Prediction_expiresAt_idx" ON "Prediction"("expiresAt")',
   ]) {
     await prisma
       .$executeRawUnsafe(sql)

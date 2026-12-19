@@ -37,6 +37,9 @@ export function spreadPips(pair: PairCode, bid: number, ask: number): number {
   return Number(((ask - bid) / pipSize(pair)).toFixed(2));
 }
 
+/** Newest stored sample time per `userId:pair`. */
+const lastSampleAt = new Map<string, number>();
+
 /** Stores quotes from one terminal, at most one per pair per minute. */
 export async function recordQuotes(
   quotes: Quote[],
@@ -44,12 +47,21 @@ export async function recordQuotes(
 ) {
   for (const q of quotes) {
     if (!(q.ask >= q.bid) || q.bid <= 0) continue;
-    const last = await prisma.spreadSample.findFirst({
-      where: { pairCode: q.pairCode, userId: source.userId },
-      orderBy: { at: 'desc' },
-      select: { at: true },
-    });
-    if (last && q.at - last.at.getTime() < SAMPLE_EVERY_MS) continue;
+    // Remembered per terminal and pair, so a sync doesn't query the table for
+    // each quote; after a restart the first check reads it once.
+    const key = `${source.userId}:${q.pairCode}`;
+    let lastAt = lastSampleAt.get(key);
+    if (lastAt === undefined) {
+      const last = await prisma.spreadSample.findFirst({
+        where: { pairCode: q.pairCode, userId: source.userId },
+        orderBy: { at: 'desc' },
+        select: { at: true },
+      });
+      lastAt = last?.at.getTime() ?? 0;
+      lastSampleAt.set(key, lastAt);
+    }
+    if (q.at - lastAt < SAMPLE_EVERY_MS) continue;
+    lastSampleAt.set(key, q.at);
     await prisma.spreadSample.create({
       data: {
         pairCode: q.pairCode,

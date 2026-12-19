@@ -3192,7 +3192,7 @@ export async function maintainMarketData(
   maintenanceRun = runMaintenance(now, { force })
     .then(() => {
       // Signals may have been created or settled: open dashboards refetch.
-      emitToAll('dashboard:changed');
+      broadcastDashboardChanged();
       ops.maintenance = {
         at: new Date().toISOString(),
         ms: Date.now() - started,
@@ -3272,7 +3272,7 @@ export function onCandleClose(now = new Date()) {
       )
     );
     if (`${lastH1Pass}:${lastTrackedM15}` !== before)
-      emitToAll('dashboard:changed');
+      broadcastDashboardChanged();
   })().finally(() => {
     candleLoopRun = null;
   });
@@ -3636,9 +3636,57 @@ export function newsForSignal(
     }));
 }
 
+// ---- Dashboard read cache ------------------------------------------------------
+//
+// The dashboard is the same for every user, and every open tab refetches it
+// when the server broadcasts 'dashboard:changed'. Without a cache each of those
+// refetches re-ran ~15 queries (including full-table counts), so N open tabs
+// meant N identical passes. One shared, short-lived result (single-flight while
+// it builds) turns that into one pass; it is dropped whenever signals change.
+const DASHBOARD_TTL_MS = 15_000;
+let dashboardCache: { at: number; data: DashboardData } | null = null;
+let dashboardBuild: Promise<DashboardData> | null = null;
+let dashboardGeneration = 0;
+
+/** Drops the cached dashboard, so the next read sees what just changed. */
+export function invalidateDashboard() {
+  dashboardCache = null;
+  // Readers arriving from now on start a fresh build instead of joining one
+  // that began before the change.
+  dashboardBuild = null;
+  dashboardGeneration += 1;
+}
+
+/** Announces changed signals: drop the cache first, then tell the tabs. */
+function broadcastDashboardChanged() {
+  invalidateDashboard();
+  emitToAll('dashboard:changed');
+}
+
 export async function getDashboardFromDatabase(
-  now = new Date()
+  now?: Date
 ): Promise<DashboardData> {
+  // An explicit time (tests, replays) always reads fresh.
+  if (now) return buildDashboard(now);
+  if (dashboardCache && Date.now() - dashboardCache.at < DASHBOARD_TTL_MS)
+    return dashboardCache.data;
+  if (!dashboardBuild) {
+    const generation = dashboardGeneration;
+    dashboardBuild = buildDashboard(new Date())
+      .then((data) => {
+        // A change landed while this was building: don't cache the stale copy.
+        if (generation === dashboardGeneration)
+          dashboardCache = { at: Date.now(), data };
+        return data;
+      })
+      .finally(() => {
+        dashboardBuild = null;
+      });
+  }
+  return dashboardBuild;
+}
+
+async function buildDashboard(now: Date): Promise<DashboardData> {
   const liveEnabled = liveDataEnabled();
   const open = isForexOpen(now);
   const info = sessionInfo(now);

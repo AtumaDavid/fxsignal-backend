@@ -341,6 +341,20 @@ router.put(
   })
 );
 
+/** Start afresh: delete every logged trade, and stop MT5 sync re-importing them. */
+router.delete(
+  '/',
+  asyncRoute(async (req, res) => {
+    const userId = Number(req.user?.sub);
+    const [{ count }] = await prisma.$transaction([
+      prisma.userTrade.deleteMany({ where: { userId } }),
+      prisma.user.update({ where: { id: userId }, data: { journalResetAt: new Date() } }),
+    ]);
+    emitToUser(userId, 'journal:changed');
+    res.json({ deleted: count });
+  })
+);
+
 router.delete(
   '/:predictionId',
   asyncRoute(async (req, res) => {
