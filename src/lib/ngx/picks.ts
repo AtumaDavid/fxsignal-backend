@@ -403,6 +403,12 @@ export async function clearStaleRuns() {
 
 // ---- scoring --------------------------------------------------------------------------
 
+export interface PickTrailDay {
+  date: string;
+  close: number;
+  returnPct: number;
+}
+
 export interface PickResult {
   last: number | null;
   lastDate: string | null;
@@ -412,6 +418,8 @@ export interface PickResult {
   asiPct: number | null;
   outcome: 'TARGET' | 'STOP' | 'OPEN' | 'ENDED';
   outcomeDate: string | null;
+  /** Daily closing prices and cumulative return since the pick was made. */
+  trail: PickTrailDay[];
 }
 
 /** Scores one pick against the daily bars stored after its price date. */
@@ -443,6 +451,10 @@ export function scorePick(
   }
   const last = bars.length ? bars[bars.length - 1] : null;
   const move = last ? ((last.close - pick.entryPrice) / pick.entryPrice) * 100 : null;
+  const trail: PickTrailDay[] = bars.map((b) => {
+    const raw = ((b.close - pick.entryPrice) / pick.entryPrice) * 100;
+    return { date: b.date, close: b.close, returnPct: Number((bullish ? raw : -raw).toFixed(2)) };
+  });
   return {
     last: last?.close ?? null,
     lastDate: last?.date ?? null,
@@ -450,6 +462,7 @@ export function scorePick(
     asiPct: asi.start && asi.end ? Number((((asi.end - asi.start) / asi.start) * 100).toFixed(2)) : null,
     outcome,
     outcomeDate,
+    trail,
   };
 }
 

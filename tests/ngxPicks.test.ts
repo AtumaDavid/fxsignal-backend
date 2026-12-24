@@ -111,6 +111,11 @@ describe('NGX picks', () => {
     ];
     expect(scorePick(pick, bars, { start: 1000, end: 1020 }, false)).toEqual({
       last: 108, lastDate: '2026-12-10', returnPct: 8, asiPct: 2, outcome: 'TARGET', outcomeDate: '2026-12-09',
+      trail: [
+        { date: '2026-12-08', close: 104, returnPct: 4 },
+        { date: '2026-12-09', close: 111, returnPct: 11 },
+        { date: '2026-12-10', close: 108, returnPct: 8 },
+      ],
     });
   });
 
