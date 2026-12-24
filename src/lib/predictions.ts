@@ -2174,6 +2174,17 @@ export function decideOnH1Close(input: {
   return { action: 'none', reason: '' };
 }
 
+/** Closed M15 candles from the cache, oldest first (no provider calls). */
+async function closedM15(pair: PairCode, now: Date): Promise<Candle[] | null> {
+  const cached = await peekStale<Candle[]>(`twelvedata:tf:${pair}:M15`).catch(
+    () => null
+  );
+  if (!cached?.length) return null;
+  return [...cached]
+    .filter((c) => candleTime(c) + 15 * 60_000 <= now.getTime())
+    .sort((a, b) => candleTime(a) - candleTime(b));
+}
+
 /** Last H1 close fully processed for every pair (gates the per-minute loop). */
 let lastH1Pass = 0;
 /** Last closed H1 candle processed per pair, so each candle is checked once. */
@@ -2251,12 +2262,39 @@ export async function manageOnH1Close(now = new Date()) {
     );
     if (!context) continue;
 
-    for (const row of rows.filter((r) => r.pairCode === pair)) {
+    // Entries fill on an M15 close, which an H1-only replay cannot see: replay
+    // on the cached M15 series when it covers the signal (same source as the
+    // entry alerts), and trust a recorded fill or ENTRY_FILLED alert over any
+    // replay, so a trade that is already open is never "cancelled before entry".
+    const pairRows = rows.filter((r) => r.pairCode === pair);
+    const m15 = await closedM15(pair, now);
+    const filledIds = new Set(
+      (
+        await prisma.signalEvent.findMany({
+          where: { predictionId: { in: pairRows.map((r) => r.id) }, kind: 'ENTRY_FILLED' },
+          select: { predictionId: true },
+        })
+      ).map((e) => e.predictionId)
+    );
+
+    for (const row of pairRows) {
       const p = fromRow(row);
+      const fromM15 =
+        m15 && m15.length > 0 && candleTime(m15[0]) <= row.validFrom.getTime()
+          ? m15.filter((c) => candleTime(c) + M15_MS > row.validFrom.getTime())
+          : null;
       const path = replayPath(
         p,
-        closed.filter((c) => candleTime(c) + H1_MS > row.validFrom.getTime())
+        fromM15 ??
+          closed.filter((c) => candleTime(c) + H1_MS > row.validFrom.getTime())
       );
+      const knownFill =
+        row.outcome?.filledAt != null || filledIds.has(row.id);
+      if (path.state === 'waiting' && knownFill) {
+        path.state = 'running';
+        if (path.fillPrice === null && row.outcome?.fillPrice != null)
+          path.fillPrice = Number(row.outcome.fillPrice);
+      }
       // Target/stop already traded: settlement records it, nothing to manage.
       if (path.state !== 'waiting' && path.state !== 'running') continue;
       // An unfilled signal whose window is over is just "no position".
