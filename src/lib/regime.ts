@@ -21,6 +21,8 @@ export interface SignalFeatures {
   newsInWindow: boolean;
   /** Daily and H4 agree on the bias. */
   contextAligned: boolean;
+  /** Bars since the H1 EMA20/50 crossover in the trade's direction. null = no cross found. */
+  trendAge: number | null;
   /** Live spread at publish (pips), when an MT5 terminal reported one. */
   spreadPips?: number | null;
   /** Same pair + direction + structure = the same setup (duplicate guard). */
@@ -65,6 +67,43 @@ export function atrRatio(h1OldestFirst: Candle[], lookback = 100): number | null
   return median > 0 ? Number((now / median).toFixed(2)) : null;
 }
 
+/**
+ * How many bars ago EMA20 crossed EMA50 in the trade's direction.
+ * Returns null when the data is too short or no crossover exists.
+ * Lower = fresher trend; a value above ~30 means the cross is old and the
+ * move may be exhausted.
+ */
+export function crossoverAge(
+  closes: number[],
+  direction: 'LONG' | 'SHORT' | 'NEUTRAL',
+  maxLookback = 50
+): number | null {
+  if (direction === 'NEUTRAL' || closes.length < 51) return null;
+  const k20 = 2 / 21;
+  const k50 = 2 / 51;
+  let e20 = closes.slice(0, 20).reduce((a, b) => a + b, 0) / 20;
+  let e50 = closes.slice(0, 50).reduce((a, b) => a + b, 0) / 50;
+  let lastCrossBar: number | null = null;
+  for (let i = 50; i < closes.length; i += 1) {
+    const prevAbove = e20 > e50;
+    e20 = closes[i] * k20 + e20 * (1 - k20);
+    e50 = closes[i] * k50 + e50 * (1 - k50);
+    const nowAbove = e20 > e50;
+    if (prevAbove !== nowAbove) {
+      const bullishCross = nowAbove;
+      if (
+        (direction === 'LONG' && bullishCross) ||
+        (direction === 'SHORT' && !bullishCross)
+      ) {
+        lastCrossBar = i;
+      }
+    }
+  }
+  if (lastCrossBar === null) return null;
+  const age = closes.length - 1 - lastCrossBar;
+  return age <= maxLookback ? age : null;
+}
+
 export function signalFeatures(input: {
   /** Daily + H4 weighted context score (−100…100). */
   contextScore: number;
@@ -73,14 +112,17 @@ export function signalFeatures(input: {
   /** Newest first, as fetched. */
   h1Candles: Candle[];
   newsInWindow: boolean;
+  direction?: 'LONG' | 'SHORT' | 'NEUTRAL';
 }): SignalFeatures {
   const h1 = [...input.h1Candles].reverse();
-  const efficiency = efficiencyRatio(h1.map((c) => c.close));
+  const closes = h1.map((c) => c.close);
+  const efficiency = efficiencyRatio(closes);
   const ratio = atrRatio(h1);
   const contextAligned = Boolean(
     input.daily && input.h4 && input.daily.bias === input.h4.bias && input.daily.bias !== 'NEUTRAL'
   );
   const strength = Math.abs(input.contextScore);
+  const trendAge = crossoverAge(closes, input.direction ?? 'NEUTRAL');
   return {
     trend: strength >= 40 && contextAligned ? 'TRENDING' : strength < 15 ? 'RANGING' : 'MIXED',
     volatility: ratio === null ? 'NORMAL' : ratio >= 1.5 ? 'HIGH' : ratio <= 0.7 ? 'LOW' : 'NORMAL',
@@ -89,5 +131,6 @@ export function signalFeatures(input: {
     atrRatio: ratio,
     newsInWindow: input.newsInWindow,
     contextAligned,
+    trendAge,
   };
 }

@@ -42,6 +42,9 @@ export type ReasonCode =
   | 'CONTEXT_SPLIT'
   | 'CHOPPY'
   | 'EXTREME_VOLATILITY'
+  | 'LOW_VOLATILITY'
+  | 'NO_MOMENTUM'
+  | 'STALE_TREND'
   | 'DUPLICATE_SETUP'
   | 'H1_NOT_ALIGNED'
   | 'H1_AGAINST'
@@ -70,6 +73,9 @@ export const REASON_LABEL: Record<ReasonCode, string> = {
   CONTEXT_SPLIT: 'Daily and H4 disagree',
   CHOPPY: 'Choppy market',
   EXTREME_VOLATILITY: 'Extreme volatility',
+  LOW_VOLATILITY: 'Low volatility — compressed',
+  NO_MOMENTUM: 'No directional momentum',
+  STALE_TREND: 'Trend crossover too old',
   DUPLICATE_SETUP: 'Same setup already published',
   H1_NOT_ALIGNED: 'H1 not aligned yet',
   H1_AGAINST: 'H1 against the context',

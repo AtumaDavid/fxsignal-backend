@@ -368,6 +368,12 @@ export interface DirectionFilters {
   choppy?: boolean;
   /** Stand aside when H1 ATR is at least this multiple of its usual level (null = off). */
   maxAtrRatio?: number | null;
+  /** Stand aside when H1 ATR is below this fraction of its median (compressed market). null = off. */
+  minAtrRatio?: number | null;
+  /** Stand aside when H1 efficiency ratio is below this (no directional momentum). null = off. */
+  minEfficiency?: number | null;
+  /** Stand aside when the H1 EMA20/50 crossover is older than this many bars (stale trend). null = off. */
+  maxTrendAge?: number | null;
 }
 
 /**
@@ -383,6 +389,9 @@ export const DEFAULT_FILTERS: Required<DirectionFilters> = {
   minContextScore: 15,
   choppy: false,
   maxAtrRatio: 2,
+  minAtrRatio: null,
+  minEfficiency: null,
+  maxTrendAge: null,
 };
 
 /** Score each of Daily and H4 needs, in the trade's direction, to "agree". */
@@ -496,6 +505,7 @@ export function buildDeterministicSignal(
     h1Candles: mtf.H1 ?? [],
     newsInWindow:
       newsBlackouts(events, pair, now.getTime(), (options.windowEnd ?? now).getTime()).length > 0,
+    direction: conf.direction,
   });
   const filters = { ...DEFAULT_FILTERS, ...(options.filters ?? {}) };
   if (conf.direction !== 'NEUTRAL') {
@@ -534,6 +544,36 @@ export function buildDeterministicSignal(
       reasonCode = 'EXTREME_VOLATILITY';
       conf.notes.unshift(
         `H1 volatility is ${features.atrRatio}× its usual level — stand aside until it settles.`
+      );
+      conf.direction = 'NEUTRAL';
+    } else if (
+      filters.minAtrRatio !== null &&
+      features.atrRatio !== null &&
+      features.atrRatio <= filters.minAtrRatio
+    ) {
+      reasonCode = 'LOW_VOLATILITY';
+      conf.notes.unshift(
+        `H1 volatility is only ${features.atrRatio}× its usual level — market is too compressed to reach targets.`
+      );
+      conf.direction = 'NEUTRAL';
+    } else if (
+      filters.minEfficiency !== null &&
+      features.efficiency !== null &&
+      features.efficiency < filters.minEfficiency
+    ) {
+      reasonCode = 'NO_MOMENTUM';
+      conf.notes.unshift(
+        `H1 efficiency is ${features.efficiency} — price is moving but not going anywhere; stand aside.`
+      );
+      conf.direction = 'NEUTRAL';
+    } else if (
+      filters.maxTrendAge !== null &&
+      features.trendAge !== null &&
+      features.trendAge > filters.maxTrendAge
+    ) {
+      reasonCode = 'STALE_TREND';
+      conf.notes.unshift(
+        `The H1 EMA crossover is ${features.trendAge} bars old — the trend may be exhausted; stand aside.`
       );
       conf.direction = 'NEUTRAL';
     }

@@ -100,6 +100,13 @@ const SUITES: Record<string, Variant[]> = {
     { name: 'No filters (baseline)', engine: UNFILTERED, rules: LIVE_RULES },
     { name: 'Live filters (agreement + volatility guard)', engine: LIVE, rules: LIVE_RULES },
   ],
+  analysis: [
+    { name: 'Old live filters (agreement + high-vol guard only)', engine: { ...LIVE, filters: { contextAgreement: true, h1Aligned: false, minContextScore: 15, choppy: false, maxAtrRatio: 2, minAtrRatio: null, minEfficiency: null, maxTrendAge: null } }, rules: LIVE_RULES },
+    { name: 'New filters (all three added)', engine: LIVE, rules: LIVE_RULES },
+    { name: '+ low vol only (≤ 0.65)', engine: { ...LIVE, filters: { ...NO_FILTERS, contextAgreement: true, maxAtrRatio: 2, minAtrRatio: 0.65, minEfficiency: null, maxTrendAge: null } }, rules: LIVE_RULES },
+    { name: '+ momentum only (eff ≥ 0.12)', engine: { ...LIVE, filters: { ...NO_FILTERS, contextAgreement: true, maxAtrRatio: 2, minAtrRatio: null, minEfficiency: 0.12, maxTrendAge: null } }, rules: LIVE_RULES },
+    { name: '+ trend age only (≤ 35 bars)', engine: { ...LIVE, filters: { ...NO_FILTERS, contextAgreement: true, maxAtrRatio: 2, minAtrRatio: null, minEfficiency: null, maxTrendAge: 35 } }, rules: LIVE_RULES },
+  ],
 };
 const suite = process.env.SUITE ?? 'models';
 const VARIANTS = SUITES[suite] ?? SUITES.models;
@@ -173,6 +180,15 @@ async function main() {
         `  Monte Carlo: net 90% ${fmt(mc.netR.p5)}…${fmt(mc.netR.p95)}R, P(profit) ${Math.round(mc.probProfit * 100)}%, ` +
           `maxDD p95 ${mc.maxDrawdownR.p95}R, losing run p95 ${mc.longestLosingStreak.p95}`
       );
+    for (const g of s.byPair) {
+      const pTrades = run.trades.filter((t: BacktestTrade) => t.pairCode === g.key && t.filled);
+      const ps = summarize(pTrades, rangeFrom, rangeTo, { standAsides: 0, skippedOpen: 0 });
+      const pmc = ps.monteCarlo;
+      console.log(
+        `  ${g.key}: ${g.trades}t net ${fmt(g.netR)}R` +
+          (pmc ? ` · P(profit) ${Math.round(pmc.probProfit * 100)}% · maxDD p95 ${pmc.maxDrawdownR.p95}R` : '')
+      );
+    }
     if (foldList.length > 0) {
       const cells = foldList.map(([a, b]) => {
         const inFold = run.trades.filter(
