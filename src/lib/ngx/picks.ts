@@ -406,7 +406,10 @@ export async function clearStaleRuns() {
 export interface PickTrailDay {
   date: string;
   close: number;
+  /** Cumulative return since the pick was made (%). */
   returnPct: number;
+  /** Day-over-day change from the previous close (%). */
+  changePct: number;
 }
 
 export interface PickResult {
@@ -451,9 +454,16 @@ export function scorePick(
   }
   const last = bars.length ? bars[bars.length - 1] : null;
   const move = last ? ((last.close - pick.entryPrice) / pick.entryPrice) * 100 : null;
-  const trail: PickTrailDay[] = bars.map((b) => {
+  const trail: PickTrailDay[] = bars.map((b, i) => {
     const raw = ((b.close - pick.entryPrice) / pick.entryPrice) * 100;
-    return { date: b.date, close: b.close, returnPct: Number((bullish ? raw : -raw).toFixed(2)) };
+    const prev = i === 0 ? pick.entryPrice : bars[i - 1].close;
+    const dayChange = prev ? ((b.close - prev) / prev) * 100 : 0;
+    return {
+      date: b.date,
+      close: b.close,
+      returnPct: Number((bullish ? raw : -raw).toFixed(2)),
+      changePct: Number((bullish ? dayChange : -dayChange).toFixed(2)),
+    };
   });
   return {
     last: last?.close ?? null,
