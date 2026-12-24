@@ -86,9 +86,9 @@ describe('NGX picks', () => {
     expect(periodKey('MONTH', new Date('2026-12-31T23:30:00Z'))).toBe('2027-01');
   });
 
-  it('runs on weekdays from 07:00 Lagos', () => {
-    expect(inRunWindow(new Date('2026-12-07T05:59:00Z'))).toBe(false);
-    expect(inRunWindow(new Date('2026-12-07T06:00:00Z'))).toBe(true);
+  it('runs on weekday evenings from 18:00 Lagos', () => {
+    expect(inRunWindow(new Date('2026-12-07T16:59:00Z'))).toBe(false); // 17:59 Lagos
+    expect(inRunWindow(new Date('2026-12-07T17:00:00Z'))).toBe(true);  // 18:00 Lagos
     expect(inRunWindow(new Date('2026-12-12T10:00:00Z'))).toBe(false); // Saturday
   });
 

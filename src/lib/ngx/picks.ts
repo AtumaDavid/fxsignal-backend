@@ -62,10 +62,10 @@ export function periodKey(horizon: Horizon, now = new Date()) {
   return `${y}-Q${q}-L`;
 }
 
-/** Runs happen on weekdays from 07:00 Lagos, before the 10:00 open. */
+/** Runs happen on weekday evenings from 18:00 Lagos, after the 17:00 EOD capture. */
 export function inRunWindow(now = new Date()) {
   const { dow, hour } = lagosParts(now);
-  return dow >= 1 && dow <= 5 && hour >= 7;
+  return dow >= 1 && dow <= 5 && hour >= 18;
 }
 
 // ---- model output ----------------------------------------------------------------
